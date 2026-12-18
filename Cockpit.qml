@@ -10,6 +10,7 @@ import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import qs.Ui as Ui
 import "Model.js" as Model
@@ -160,10 +161,10 @@ Item {
     ["setup", "installing", "update", "repair"]
       .indexOf(root.releaseLifecycle) !== -1
   readonly property string fontFamily: Style.font.family
-  readonly property color bg: Color.background
-  readonly property color fg: Color.foreground
-  readonly property color accent: Color.accent
-  readonly property color urgent: Color.urgent
+  readonly property color bg: Commons.Color.background
+  readonly property color fg: Commons.Color.foreground
+  readonly property color accent: Commons.Color.accent
+  readonly property color urgent: Commons.Color.urgent
 
   readonly property var pal: ({
     cortex:  root.fg,
@@ -1101,7 +1102,7 @@ Item {
 
         Rectangle {
           anchors.fill: parent
-          color: Qt.alpha(Color.background, 0.7)
+          color: Qt.alpha(Commons.Color.background, 0.7)
           MouseArea {
             anchors.fill: parent
             onClicked: {
@@ -1118,7 +1119,7 @@ Item {
           height: Math.min(parent.height - header.height,
                            continuitySheetCol.implicitHeight
                              + contentTopInset + contentBottomInset)
-          color: Color.background
+          color: Commons.Color.background
           borderSpec: Border.flat(root.continuityColor,
                                   Style.normalBorderWidth)
           padding: Style.spacing.panelPadding
@@ -2000,9 +2001,9 @@ Item {
           message: "Begin the live restore and re-adopt its corpus receipt on this machine? This replaces live memory state. Cancel applies nothing and resets the ceremony. Success remains withheld until SIA is ready and its signed ledger verifies."
           cancelText: "Cancel"
           confirmText: "Restore SIA"
-          background: Color.background
+          background: Commons.Color.background
           foreground: root.fg
-          scrim: Qt.alpha(Color.background, 0.7)
+          scrim: Qt.alpha(Commons.Color.background, 0.7)
           selectedBackground: Qt.alpha(root.fg, 0.08)
           selectedText: root.accent
           fontFamily: root.fontFamily
@@ -6417,7 +6418,7 @@ Item {
         anchors.fill: parent
         visible: root.showSetupGate
         z: 30
-        color: Color.background
+        color: Commons.Color.background
 
         MouseArea { anchors.fill: parent; onClicked: {} }
 
