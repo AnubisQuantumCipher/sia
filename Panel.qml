@@ -6,6 +6,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -13,8 +14,8 @@ BarWidget {
   id: root
   moduleName: "khephri.sia"
 
-  readonly property color fg: bar ? bar.foreground : Color.foreground
-  readonly property color urgentColor: bar ? bar.urgent : Color.urgent
+  readonly property color fg: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgentColor: bar ? bar.urgent : Commons.Color.urgent
 
   property var status: null
   property var runtimeEvidence: null
@@ -114,11 +115,11 @@ BarWidget {
   }
 
   function stateColor() {
-    if (root.releaseLifecycle !== "ready") return Color.accent
+    if (root.releaseLifecycle !== "ready") return Commons.Color.accent
     if (!root.statusLoadValid || root.stale) return Qt.alpha(root.fg, 0.4)
     if (root.brainState === "failed") return root.urgentColor
     if (root.brainState === "degraded") return Qt.alpha(root.urgentColor, 0.75)
-    if (root.brainState === "thinking") return Color.accent
+    if (root.brainState === "thinking") return Commons.Color.accent
     return root.fg
   }
 
@@ -130,7 +131,7 @@ BarWidget {
         && root.continuityReceiptAuthenticated) {
       var tone = Model.continuityTone(root.continuity.state)
       if (tone === "danger") return root.urgentColor
-      if (tone === "busy") return Color.accent
+      if (tone === "busy") return Commons.Color.accent
     }
     return root.stateColor()
   }
