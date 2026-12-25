@@ -50,8 +50,8 @@
   sia bench [run|generate|score|cognitive|legacy] ...
                         signed-ledger retrieval and abstention benchmark;
                         cognitive runs an externally pinned private raw-vector baseline
-  sia judge-audit       exercise the configured judge against engineered
-                        evidence states; writes an owner-private report
+  sia judge-audit       audit six claims against local evidence and write
+                        an owner-private report
   sia continuity roots --json
                         show the storage-independent portable-root contract
   sia continuity freeze --output ABSOLUTE_PATH
@@ -2569,6 +2569,90 @@ def cmd_calibration(argv=None):
     return 0
 
 
+def _check_audit_directory(path, descriptor):
+    info = os.fstat(descriptor)
+    if info.st_uid != os.geteuid() or not os.path.samestat(info, os.lstat(path)):
+        raise ValueError("judge-audit research directory changed or is not owned")
+    if info.st_mode & 0o700 != 0o700 or not os.access(
+            ".", os.R_OK | os.W_OK | os.X_OK, dir_fd=descriptor, effective_ids=True):
+        raise ValueError("judge-audit research directory is not writable")
+    if info.st_mode & 0o022:
+        raise ValueError("judge-audit research directory permits other writers")
+
+
+def _preflight_audit_staging(target, destination):
+    """Check the fixed publication slot and release it before inference."""
+    import siaqueue
+
+    stage = siaqueue.staging_dir_for(
+        target, authority_roots=(sialib.CORPUS, sialib.STATE, sialib.SHARE))
+    siaqueue._ensure_staging_directory(stage)
+    descriptor = siaqueue._open_owned_directory(stage, "audit staging directory")
+    try:
+        if os.fstat(descriptor).st_dev != os.fstat(destination).st_dev:
+            raise ValueError("audit staging and destination filesystems differ")
+        with siaqueue._staging_lock(descriptor, nonblocking=True):
+            try:
+                siaqueue._owned_regular_at(
+                    descriptor, siaqueue.STAGING_PAYLOAD_NAME, "audit staging payload")
+            except FileNotFoundError:
+                pass  # A clean staging slot has no pending payload.
+    finally:
+        os.close(descriptor)
+    return stage
+
+
+def cmd_judge_audit():
+    import datetime
+    import siaqueue
+
+    research = sialib.ensure_durable_directory(
+        os.path.join(os.path.realpath(sialib.SHARE), "research"), mode=0o700)
+    descriptor = os.open(research, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        _check_audit_directory(research, descriptor)
+        name = f"judge-audit-{datetime.date.today().isoformat()}.json"
+        try:
+            siaqueue._owned_regular_at(descriptor, name, "publication target")
+        except FileNotFoundError:
+            pass  # A fresh audit has no report to replace.
+        stage = _preflight_audit_staging(os.path.join(research, name), descriptor)
+        return _run_judge_audit(research, descriptor, name, stage)
+    finally:
+        os.close(descriptor)
+
+
+def _run_judge_audit(research, descriptor, name, stage):
+    import siaqueue
+    import siatakes
+
+    print("auditing the judge with 6 claims against the local corpus "
+          "(configured judge, several minutes)…\n")
+    rows, summary = siatakes.judge_audit()
+    for row in rows:
+        mark = "✓" if row["ok"] else "✗"
+        print(f"{mark} expected {row['expected']:<12} got "
+              f"{row['verdict']:<13} — {row['note']}")
+        print(f"    claim: {row['claim'][:88]}")
+        if not row["ok"]:
+            # The audit can supply a local diagnostic before a judge runs.
+            print(f"    audit detail: {row['justification'][:180]}")
+    print(f"\nresolution correctness: {summary['resolution_correct']}/"
+          f"{summary['resolution_total']} · abstention correctness: "
+          f"{summary['abstention_correct']}/{summary['abstention_total']}")
+
+    _check_audit_directory(research, descriptor)
+    out = os.path.join(research, name)
+    data = json.dumps({"rows": rows, "summary": summary}, indent=1).encode("utf-8")
+    # Preflight refuses a busy slot before inference. Wait for a writer
+    # that arrived later so completed scores can still be published.
+    siaqueue.fixed_atomic_publish(
+        out, data, mode=0o600, destination_dir_fd=descriptor, staging_dir=stage)
+    _check_audit_directory(research, descriptor)
+    print(f"saved → {out}")
+    return 0
+
+
 def cmd_note(argv):
     """Agent reciprocity: any session may leave a labeled note for its
     successors. Notes are model-origin memories — recallable, graphed,
@@ -3011,28 +3095,7 @@ def _dispatch(argv, cmd):
         import siabench
         return siabench.main(argv[2:])
     if cmd == "judge-audit":
-        import siatakes
-        print("attacking the judge with 6 engineered evidence states "
-              "(configured judge, several minutes)…\n")
-        rows, s = siatakes.judge_audit()
-        for r in rows:
-            mark = "✓" if r["ok"] else "✗"
-            print(f"{mark} expected {r['expected']:<12} got "
-                  f"{r['verdict']:<13} — {r['note']}")
-            print(f"    claim: {r['claim'][:88]}")
-            if not r["ok"]:
-                print(f"    judge said: {r['justification'][:180]}")
-        print(f"\nresolution correctness: {s['resolution_correct']}/"
-              f"{s['resolution_total']} · abstention correctness: "
-              f"{s['abstention_correct']}/{s['abstention_total']}")
-        import datetime as _dt
-        out = sialib.os.path.expanduser(
-            "~/.local/share/sia/research/judge-audit-"
-            + _dt.date.today().isoformat() + ".json")
-        sialib.atomic_write(out, json.dumps(
-            {"rows": rows, "summary": s}, indent=1))
-        print(f"saved → {out}")
-        return 0
+        return cmd_judge_audit()
     if cmd == "context":
         try:
             st = _claim_status_snapshot()

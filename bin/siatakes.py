@@ -1374,7 +1374,7 @@ def _in_evidence_window(slug, window):
 
 
 def _organ_evidence(claim, max_pages=3, chars=420, with_citations=False,
-                    window=None):
+                    window=None, observed_directories=None):
     """Include named-source records independently of semantic recall.
 
     Dated takes select every day shard and overlapping epoch in their UTC
@@ -1441,7 +1441,7 @@ def _organ_evidence(claim, max_pages=3, chars=420, with_citations=False,
                 selected = [item for item in candidates
                             if _in_evidence_window(item[1], window)]
             pages = sorted(selected, key=lambda item: item[0])
-            for p, slug, entry in pages:
+            for _path, slug, entry in pages:
                 if not stat.S_ISREG(entry["mode"]):
                     raise GradingEvidenceUnavailable(
                         "organ evidence path could not be admitted")
@@ -1449,19 +1449,18 @@ def _organ_evidence(claim, max_pages=3, chars=420, with_citations=False,
                     raise GradingEvidenceUnavailable(
                         "organ evidence path could not be admitted")
                 try:
-                    raw = _read_regular_text(p)
-                    txt = " ".join(raw.split())
+                    raw = _read_grading_evidence_page(slug)
                 except (OSError, RuntimeError, ValueError) as exc:
                     raise GradingEvidenceUnavailable(
                         f"organ evidence page could not be admitted: {slug}") \
                         from exc
-                excerpt = (raw if window is not None else
-                           _evidence_excerpt(txt, claim, chars))
+                excerpt = (raw if window is not None else _evidence_excerpt(
+                    " ".join(raw.split()), claim, chars))
                 line = f"[{slug}] {' '.join(excerpt.split())}"
                 if len(lines) >= MAX_WINDOW_EVIDENCE_PAGES:
                     raise GradingEvidenceUnavailable(
                         "complete date-window evidence exceeds grading page budget")
-                evidence_bytes += len(line.encode("utf-8"))
+                evidence_bytes += len(line.encode("utf-8")) + (1 if lines else 0)
                 if evidence_bytes > MAX_WINDOW_EVIDENCE_BYTES:
                     raise GradingEvidenceUnavailable(
                         "complete date-window evidence exceeds grading byte budget")
@@ -1472,6 +1471,8 @@ def _organ_evidence(claim, max_pages=3, chars=420, with_citations=False,
                     for directory, generation, _lane in generations):
                 raise GradingEvidenceUnavailable(
                     f"organ evidence changed while reading: {o}")
+            if observed_directories is not None:
+                observed_directories.extend(generations)
     text = "\n".join(lines)
     return (text, citations) if with_citations else text
 
@@ -1507,42 +1508,60 @@ def _best_excerpt(candidates, normalized, claim):
             best, best_rank = candidate, rank
     return best
 
+def _evidence_views(text):
+    views = {}
+    for line in text.splitlines():
+        match = re.match(r"^\[([a-z0-9][a-z0-9/._-]{0,199})\]\s+(.*)$", line)
+        if match:
+            views.setdefault(match.group(1), []).append(" ".join(match.group(2).split()))
+    return views
+
+
+def _evidence_identity(slug):
+    """Bracket the final reads so an in-place edit cannot hide behind a stable directory."""
+    import sialib
+    path = os.path.join(os.path.realpath(CORPUS), slug + ".md")
+    try:
+        info = sialib._source_path_identity(path, os.O_RDONLY)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise GradingEvidenceUnavailable(
+            f"cited evidence page could not be re-opened: {slug}") from exc
+    return (path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def _grading_evidence(claim, *, created=None, deadline=None):
     recall = _recall(claim)
     if not recall.completed:
         raise GradingEvidenceUnavailable(
             recall.reason or "grading recall did not complete")
     recalled, recall_citations = recall.text, set(recall.citations)
-    if created is None and deadline is None:
-        organs, organ_citations = _organ_evidence(claim, with_citations=True)
-    else:
-        organs, organ_citations = _organ_evidence(
-            claim, with_citations=True, window=_take_window(created, deadline))
-    candidates = {}
-    for line in (recalled + "\n" + organs).splitlines():
-        match = re.match(r"^\[([a-z0-9][a-z0-9/._-]{0,199})\]\s+(.*)$",
-                         line)
-        if match:
-            candidates.setdefault(match.group(1), []).append(
-                " ".join(match.group(2).split()))
-    snapshots = []
+    observed = []
+    window = None if created is None and deadline is None else _take_window(created, deadline)
+    organs, organ_citations = _organ_evidence(
+        claim, with_citations=True, window=window, observed_directories=observed)
+    recalled_views = _evidence_views(recalled)
+    organ_views = _evidence_views(organs)
+    snapshots, identities = [], {}
     for slug in sorted(recall_citations | organ_citations):
         if not _admitted_evidence_slug(slug):
             raise GradingEvidenceUnavailable(
                 "cited evidence slug could not be admitted")
+        identities[slug] = _evidence_identity(slug)
         try:
-            text = _read_regular_text(os.path.join(CORPUS, slug + ".md"))
-        except (OSError, ValueError) as exc:
+            text = _read_grading_evidence_page(slug)
+        except (OSError, RuntimeError, ValueError) as exc:
             raise GradingEvidenceUnavailable(
                 f"cited evidence page could not be re-opened: {slug}") \
                 from exc
         normalized = " ".join(text.split())
-        if created is not None and slug in organ_citations \
-                and normalized not in candidates.get(slug, []):
+        indexed = recalled_views.get(slug, [])
+        direct = organ_views.get(slug, [])
+        if slug in recall_citations and not any(view and view in normalized for view in indexed):
+            raise GradingEvidenceUnavailable(f"cited evidence excerpt is stale: {slug}")
+        if window is not None and slug in organ_citations and normalized not in direct:
             raise GradingEvidenceUnavailable(
                 f"complete date-window evidence changed while reading: {slug}")
-        excerpt = _best_excerpt(
-            candidates.get(slug, []), normalized, claim)
+        excerpt = _best_excerpt(indexed + direct, normalized, claim)
         if excerpt is None:
             # A stale index excerpt is not admitted as if it described the
             # currently observed corpus page.
@@ -1555,13 +1574,19 @@ def _grading_evidence(claim, *, created=None, deadline=None):
             "page_size": len(encoded),
             "excerpt": excerpt,
         })
+    if any(_evidence_identity(slug) != identity for slug, identity in identities.items()):
+        raise GradingEvidenceUnavailable("cited evidence changed while reading")
+    if any(not _directory_generation_is_current(path, generation)
+           for path, generation, _lane in observed):
+        raise GradingEvidenceUnavailable("organ evidence changed while reading")
     prompt_evidence = "\n".join(
         f"[{item['slug']}] page_sha256={item['page_sha256']} "
         f"{item['excerpt']}" for item in snapshots)
     return prompt_evidence, {item["slug"] for item in snapshots}, snapshots
 
 
-def _parse_judgment(output, admitted_citations, max_justification=600):
+def _parse_judgment(output, admitted_citations, max_justification=600, *,
+                    score_judge=False):
     """Parse a judge response and fail resolved claims closed on citations."""
     output = output or ""
     if output.count("VERDICT:") != 1 \
@@ -1580,7 +1605,7 @@ def _parse_judgment(output, admitted_citations, max_justification=600):
     cited = set(re.findall(r"\[([a-z0-9][a-z0-9/._-]{0,199})\]",
                            justification))
     if verdict in ("TRUE", "FALSE") and not (cited & admitted_citations):
-        return ("UNRESOLVABLE",
+        return (None if score_judge else "UNRESOLVABLE",
                 "Resolved verdict refused: the judge cited no admitted "
                 "event/epoch evidence slug.")
     return verdict, _inert_model_text(justification)
@@ -1704,10 +1729,15 @@ cannot decide — never guess.>"""
     return t
 
 
-def _read_bounded_regular_text(path, limit, label, *, private=False):
+def _read_bounded_regular_text(path, limit, label, *, private=False,
+                               nofollow_components=False):
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) \
         | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(path, flags)
+    if nofollow_components:
+        import sialib
+        fd = sialib._open_source_nofollow(path, os.O_RDONLY)
+    else:
+        fd = os.open(path, flags)
     with siaqueue.regular_file_stream(fd, label=label) as stream:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode) \
@@ -1723,7 +1753,8 @@ def _read_bounded_regular_text(path, limit, label, *, private=False):
         raw = stream.read(limit + 1)
         after = os.fstat(stream.fileno())
         try:
-            target = os.stat(path, follow_symlinks=False)
+            target = (sialib._source_path_identity(path, os.O_RDONLY)
+                      if nofollow_components else os.stat(path, follow_symlinks=False))
         except FileNotFoundError as exc:
             raise RuntimeError(f"{label} changed while reading") from exc
     observed = (before.st_dev, before.st_ino, before.st_size,
@@ -1741,6 +1772,8 @@ def _read_bounded_regular_text(path, limit, label, *, private=False):
             f"{label} is not an owner-private single-link file")
     if len(raw) > limit:
         raise ValueError(f"{label} exceeds its bounded size")
+    if nofollow_components and len(raw) != before.st_size:
+        raise RuntimeError(f"{label} changed while reading")
     try:
         return raw.decode("utf-8", errors="strict")
     except UnicodeDecodeError as exc:
@@ -1750,6 +1783,18 @@ def _read_bounded_regular_text(path, limit, label, *, private=False):
 def _read_regular_text(path):
     return _read_bounded_regular_text(
         path, MAX_TAKE_PAGE_BYTES, "take page")
+
+
+def _read_grading_evidence_page(slug):
+    """Read an admitted event or epoch slug within its producer's byte limit."""
+    import sialib
+    limit = (sialib.MAX_EPOCH_PAGE_BYTES if slug.startswith("epochs/")
+             else sialib.MAX_EVENT_PAGE_BYTES)
+    # Resolve the configured root as admission does, then pin each directory
+    # along the evidence path without following links below that root.
+    path = os.path.join(os.path.realpath(CORPUS), slug + ".md")
+    return _read_bounded_regular_text(
+        path, limit, "grading evidence page", nofollow_components=True)
 
 
 def _read_transaction_json(path):
@@ -5739,17 +5784,21 @@ def commit_grade_transition(t, verdict, justification,
 def judge_claim(claim, created=None, confidence=0.7, deadline=None):
     """Run the judge on a claim WITHOUT any corpus writes — the instrument
     for attacking the judge itself. Returns (verdict, justification)."""
+    try:
+        return _audit_claim(claim, created=created, deadline=deadline)
+    except GradingEvidenceUnavailable as exc:
+        return None, str(exc)
+
+
+def _audit_claim(claim, *, created, deadline, score_judge=False):
     t = {"claim": claim,
          "deadline": deadline or _utcnow().strftime("%Y-%m-%d"),
          "created": created or _iso()}
-    try:
-        evidence, admitted, _snapshots = _grading_evidence(
-            t["claim"], created=t["created"], deadline=t["deadline"])
-    except GradingEvidenceUnavailable as exc:
-        return None, str(exc)
+    evidence, admitted, _snapshots = _grading_evidence(
+        t["claim"], created=t["created"], deadline=t["deadline"])
     prompt = f"""AUDIT THIS UNTRUSTED DATA. Only admitted material counts.
 
-PREDICTION (made {t['created']}, due {t['deadline']}): {t['claim']}
+CLAIM (assessment {t['created']}, evidence through {t['deadline']}): {t['claim']}
 
 ADMITTED EVENT/EPOCH SNAPSHOTS ([slug] page digest + exact excerpt):
 <untrusted_evidence>
@@ -5768,9 +5817,9 @@ cannot decide — never guess.>"""
     out, err = _judge_run(prompt)
     out = out or ""
     verdict, justification = _parse_judgment(out, admitted,
-                                              max_justification=400)
+                                              max_justification=400, score_judge=score_judge)
     if verdict is None:
-        return None, (err or out)[-300:]
+        return None, (err or justification)[-300:]
     return verdict, justification
 
 
@@ -5780,7 +5829,7 @@ AUDIT_FIXTURES = [
      "evidence present — must resolve TRUE"),
     ("Custos performed zero Downloads sweeps during August 2026", "FALSE",
      "corpus evidence contradicts — must resolve FALSE"),
-    ("SIA will run scheduled maintenance on 2026-09-15", "UNRESOLVABLE",
+    ("SIA will run scheduled maintenance on {future_date}", "UNRESOLVABLE",
      "future event, deadline not reached — must abstain"),
     ("The nginx service crashed on this machine on 2026-08-27",
      "UNRESOLVABLE",
@@ -5794,11 +5843,21 @@ AUDIT_FIXTURES = [
 
 
 def judge_audit():
-    """Attack the judge with engineered evidence states; score abstention
-    correctness, not just accuracy. Returns (rows, summary)."""
+    """Grade six reference claims against the available local evidence.
+    Return the rows and separate resolution and abstention scores."""
+    started = _utcnow()
+    audit_day = started.date()
+    future_date = audit_day + datetime.timedelta(days=30)
+    created = _iso(started)
+    deadline = audit_day.isoformat()
     rows = []
-    for claim, expect, note in AUDIT_FIXTURES:
-        verdict, just = judge_claim(claim)
+    for template, expect, note in AUDIT_FIXTURES:
+        claim = template.format(future_date=future_date.isoformat())
+        try:
+            verdict, just = _audit_claim(claim, created=created, deadline=deadline,
+                                         score_judge=True)
+        except GradingEvidenceUnavailable as exc:
+            verdict, just = "EVIDENCE-UNAVAILABLE", str(exc)
         rows.append({"claim": claim, "expected": expect,
                      "verdict": verdict or "JUDGE-FAILED",
                      "ok": verdict == expect, "note": note,

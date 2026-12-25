@@ -197,6 +197,15 @@ def _signed_fixture(root):
     return state, corpus, registry
 
 
+def _permissive_verifier(root):
+    """Give the fixture a regular executable even when PATH's true is a symlink."""
+    verifier = os.path.join(root, "permissive-verifier")
+    with open(verifier, "x", encoding="ascii") as stream:
+        stream.write("#!/bin/sh\nexit 0\n")
+        os.fchmod(stream.fileno(), 0o700)
+    return verifier
+
+
 def _custos_fixture(root):
     """Write structurally valid legacy Custos rows and matching corpus pages."""
     state = os.path.join(root, "custos-signed")
@@ -230,7 +239,7 @@ def _custos_fixture(root):
 
     _write_projected_event_pages(corpus, "custos", rows)
 
-    verifier = shutil.which("true")
+    verifier = _permissive_verifier(root)
     registry = {"custos": (ledger, verifier, [verifier])}
     return state, corpus, registry, rows, encoded, previous
 
@@ -1237,7 +1246,7 @@ class JudgeIsolation(unittest.TestCase):
                                       return_value=recall), \
                     mock.patch.object(siatakes, "_organ_evidence",
                                       return_value=("", set())), \
-                    mock.patch.object(siatakes, "_read_regular_text",
+                    mock.patch.object(siatakes, "_read_grading_evidence_page",
                                       side_effect=OSError("reopen failed")), \
                     mock.patch.object(siatakes, "_judge_run", judge):
                 with self.assertRaisesRegex(
@@ -1375,16 +1384,16 @@ class JudgeIsolation(unittest.TestCase):
             directory = os.path.join(corpus, "events/journal")
             page = os.path.join(directory, "2026-08-30.md")
             _write(page, "observed journal evidence")
-            read = siatakes._read_regular_text
+            read = siatakes._read_grading_evidence_page
 
-            def mutate_after_read(path):
-                text = read(path)
+            def mutate_after_read(slug):
+                text = read(slug)
                 _write(os.path.join(directory, "concurrent.md"), "changed")
                 return text
 
             with mock.patch.object(siatakes, "CORPUS", corpus), \
                     mock.patch.object(
-                        siatakes, "_read_regular_text",
+                        siatakes, "_read_grading_evidence_page",
                         side_effect=mutate_after_read), \
                     self.assertRaisesRegex(
                         siatakes.GradingEvidenceUnavailable,
@@ -5014,7 +5023,7 @@ class SignedLedgerDataset(unittest.TestCase):
     def test_later_chain_change_invalidates_earlier_pass(self):
         first_ledger = os.path.join(self.temp.name, "first-ledger")
         later_ledger = os.path.join(self.temp.name, "later-ledger")
-        verifier = shutil.which("true")
+        verifier = _permissive_verifier(self.temp.name)
         _write(first_ledger, "first\n")
         _write(later_ledger, "later\n")
         registry = {
@@ -5612,7 +5621,7 @@ class SignedLedgerDataset(unittest.TestCase):
         rows[-1] = "\t".join(columns)
         with open(ledger, "w") as stream:
             stream.write("\n".join(rows) + "\n")
-        true_tool = shutil.which("true")
+        true_tool = _permissive_verifier(self.temp.name)
         registry = {"fixture": (ledger, true_tool, [true_tool])}
         bundle = siabench.build_ledger_dataset(
             corpus=self.corpus, chain_registry=registry)

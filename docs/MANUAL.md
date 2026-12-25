@@ -548,19 +548,23 @@ is labeled with the model that produced it.
 ```
 sia note "text"               # queue a durable note for the brainstem
 sia note "text" --from author # attribute it to a named agent or session
-sia judge-audit               # exercise the configured judge against
-                              #   engineered evidence states; writes an
-                              #   owner-private report
+sia judge-audit               # audit six claims against local evidence
+                              #   and write an owner-private report
 ```
 
 A note is stored as **model-origin** memory and is labeled that way forever;
 it is never promoted to evidence by being useful or by being repeated. Write
 only durable, non-sensitive context a later session would otherwise have to
 rediscover — never secrets, and never scratch. `judge-audit` is how you find
-out whether the configured judge still refuses when it should: it feeds the
-judge evidence states with known correct verdicts, so a judge that has
-started accepting unsupported claims is caught by the audit rather than by a
-bad answer in production.
+out whether the configured judge still refuses when it should: it runs six claims through grading against this machine’s admitted corpus.
+The two historical resolution probes expect specific August 2026 records. On
+a machine without those records, a correct abstention can miss the reference
+score. A row marked EVIDENCE-UNAVAILABLE stopped before the judge. A
+JUDGE-FAILED row carries the judge pipeline or response diagnostic. A
+resolved answer without an admitted citation fails the audit. Only a genuine
+abstention earns abstention credit. The command saves the dated JSON report
+under `~/.local/share/sia/research/`. It creates the directory on first use,
+checks the destination before calling the judge and publishes at mode 0600.
 
 ### Predictions, grading, and calibration
 
@@ -586,7 +590,12 @@ deadline, and admitted evidence, but not the forecast confidence; each grade
 records the explicit `claude:<model-id>` judge label. Only canonical, real
 `events/` and `epochs/` paths can become grading witnesses: traversal, empty
 path components, symlink aliases, and the unverified JACKAL lanes are refused
-before the judge runs. Its response must be exactly one `VERDICT` line and one
+before the judge runs. The reader checks a recalled excerpt against the full
+stored page and records its digest and byte count. Event and epoch pages may
+be up to 1 MiB. A dated take that names an organ also requires its complete
+date-window evidence to fit the separate 32 KiB grading budget. If that
+budget is exceeded, grading reports the budget refusal and leaves the take
+open. The judge response must be exactly one `VERDICT` line and one
 single-line `JUSTIFICATION`; preambles, duplicate or conflicting fields, and
 trailing fields are infrastructure refusals rather than grades. Resolution
 changes the take page to `origin: model` and stores the judge's explanation only as
