@@ -1237,7 +1237,7 @@ class JudgeIsolation(unittest.TestCase):
                                       return_value=recall), \
                     mock.patch.object(siatakes, "_organ_evidence",
                                       return_value=("", set())), \
-                    mock.patch.object(siatakes, "_read_regular_text",
+                    mock.patch.object(siatakes, "_read_grading_evidence_page",
                                       side_effect=OSError("reopen failed")), \
                     mock.patch.object(siatakes, "_judge_run", judge):
                 with self.assertRaisesRegex(
@@ -1375,16 +1375,16 @@ class JudgeIsolation(unittest.TestCase):
             directory = os.path.join(corpus, "events/journal")
             page = os.path.join(directory, "2026-08-30.md")
             _write(page, "observed journal evidence")
-            read = siatakes._read_regular_text
+            read = siatakes._read_grading_evidence_page
 
-            def mutate_after_read(path):
-                text = read(path)
+            def mutate_after_read(slug):
+                text = read(slug)
                 _write(os.path.join(directory, "concurrent.md"), "changed")
                 return text
 
             with mock.patch.object(siatakes, "CORPUS", corpus), \
                     mock.patch.object(
-                        siatakes, "_read_regular_text",
+                        siatakes, "_read_grading_evidence_page",
                         side_effect=mutate_after_read), \
                     self.assertRaisesRegex(
                         siatakes.GradingEvidenceUnavailable,

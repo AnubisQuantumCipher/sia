@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- [#46](https://github.com/AnubisQuantumCipher/sia/issues/46) Grading now
+  reopens event and weekly epoch pages up to their 1 MiB producer limits.
+  Stored takes keep their 64 KiB limit. The judge still receives only admitted
+  evidence within the existing disclosure budgets.
+- `sia judge-audit` creates its report directory on first use, checks it before
+  calling the judge and saves a private report. It distinguishes unavailable
+  evidence from judge failures and keeps the future claim in the future.
+
 ## 1.8.4 — 2026-10-19 · grading evidence and local maintenance
 
 Thanks to [@Jasonmst](https://github.com/Jasonmst) for the reproductions and

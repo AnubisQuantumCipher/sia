@@ -100,17 +100,17 @@ class GradingEvidenceCanonicalization(unittest.TestCase):
         with tempfile.TemporaryDirectory() as corpus:
             path = os.path.join(corpus, "events/journal/2026-08-02.md")
             _write(path, "original hour")
-            read = siatakes._read_regular_text
+            read = siatakes._read_grading_evidence_page
             calls = []
 
-            def append_before_second_read(filename):
-                calls.append(filename)
+            def append_before_second_read(slug):
+                calls.append(slug)
                 if len(calls) == 2:
                     _write(path, "original hour plus later hour")
-                return read(filename)
+                return read(slug)
 
             with mock.patch.object(siatakes, "CORPUS", corpus), \
-                    mock.patch.object(siatakes, "_read_regular_text",
+                    mock.patch.object(siatakes, "_read_grading_evidence_page",
                                       side_effect=append_before_second_read), \
                     mock.patch.object(siatakes, "_recall", return_value=
                                       siatakes.RecallEvidence(True, "", frozenset())), \
