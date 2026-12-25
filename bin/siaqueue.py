@@ -516,9 +516,10 @@ def fixed_atomic_publish(path, data, *, mode=0o600, exclusive=False,
     ``nonblocking`` opts into immediate staging-lock contention refusal;
     existing callers retain the blocking lock contract by default.
 
-    ``destination_dir_fd`` binds a caller-held directory before staging or
-    publication. Only a validated duplicate is used and closed here; leaf
-    operations cannot be redirected by replacing a named ancestor.
+    ``destination_dir_fd`` binds a caller-held directory before staging and
+    rechecks the binding after lock acquisition. Leaf operations use the
+    pinned duplicate so replacing a named ancestor cannot redirect them.
+    The caller retains ownership of the original descriptor.
     """
     if not isinstance(data, bytes):
         raise TypeError("fixed publication payload must be bytes")
@@ -549,6 +550,10 @@ def fixed_atomic_publish(path, data, *, mode=0o600, exclusive=False,
             raise ValueError(
                 "publication staging and destination are on different filesystems")
         with _staging_lock(staging_descriptor, nonblocking=nonblocking):
+            if destination_dir_fd is not None:
+                # A writer may have held the lock across a directory rename.
+                # Recheck our pinned duplicate before touching either payload.
+                os.close(_copy_bound_destination(directory, destination_descriptor))
             try:
                 _owned_regular_at(
                     staging_descriptor, STAGING_PAYLOAD_NAME,

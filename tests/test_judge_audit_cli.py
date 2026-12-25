@@ -1,5 +1,6 @@
 """Exercise judge-audit dispatch and real report publication in a test home."""
 
+from concurrent import futures
 import contextlib
 import datetime
 import fcntl
@@ -10,6 +11,7 @@ import json
 from pathlib import Path
 import stat
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -242,7 +244,7 @@ class JudgeAuditCLI(unittest.TestCase):
         self.assertNotIn("saved →", output)
         self.assertEqual(report.read_bytes(), original)
 
-    def test_late_staging_contention_publishes_after_writer_releases(self):
+    def audit_with_late_writer(self, *, move_research):
         import siaqueue
 
         status, output = self.audit()
@@ -252,6 +254,7 @@ class JudgeAuditCLI(unittest.TestCase):
         lock = self.open_report_lock(report)
         real_lock = siaqueue._staging_lock
         acquisitions = []
+        waiting = threading.Event()
         self.judge.reset_mock()
 
         def contend(_prompt):
@@ -270,15 +273,42 @@ class JudgeAuditCLI(unittest.TestCase):
                     with real_lock(descriptor, nonblocking=True):
                         pass
                 self.assertFalse(nonblocking, "final publication must wait")
-                fcntl.flock(lock, fcntl.LOCK_UN)
+                waiting.set()
             with real_lock(descriptor, nonblocking=nonblocking):
                 yield
 
         self.judge.side_effect = contend
-        with mock.patch.object(siaqueue, "_staging_lock", side_effect=observe_acquisition):
-            status, output = self.audit()
-        self.assertEqual(status, 0, output)
+        moved = self.root / "moved"
+        with mock.patch.object(siaqueue, "_staging_lock", side_effect=observe_acquisition), \
+                futures.ThreadPoolExecutor(max_workers=1) as worker:
+            pending = worker.submit(self.audit)
+            try:
+                self.assertTrue(waiting.wait(timeout=5), "publication never reached the lock")
+                with self.assertRaises(futures.TimeoutError):
+                    pending.result(timeout=0.1)
+                self.assertEqual(report.read_bytes(), original)
+                if move_research:
+                    self.research.rename(moved)
+                    self.research.mkdir(mode=0o700)
+                    report.write_bytes(b"replacement")
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            status, output = pending.result(timeout=5)
         self.assertEqual(acquisitions, [True, False])
+        if move_research:
+            self.assertEqual((moved / report.name).read_bytes(), original)
+            self.assertEqual(report.read_bytes(), b"replacement")
+        return status, output
+
+    def test_research_replaced_while_waiting_preserves_both_reports(self):
+        status, output = self.audit_with_late_writer(move_research=True)
+        self.assertEqual(status, 1, output)
+        self.assertIn("does not bind its named directory", output)
+        self.assertNotIn("saved →", output)
+
+    def test_late_staging_contention_publishes_after_writer_releases(self):
+        status, output = self.audit_with_late_writer(move_research=False)
+        self.assertEqual(status, 0, output)
         self.assertIn("resolution correctness:", output)
         self.assertIn("saved →", output)
         rows = self.read_report()["rows"]
