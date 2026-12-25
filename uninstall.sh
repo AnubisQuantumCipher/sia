@@ -114,10 +114,12 @@ close_release_authority() {
   fi
 }
 
-if [ -f "$SIA_UNINSTALL_SOURCE/bin/siarelease.py" ]; then
-  hold_release_authority "$SIA_UNINSTALL_SOURCE/bin/siarelease.py" || exit 2
+if [ -n "$SIA_LIFETIME_RELEASE_FD" ]; then
+  # The installed supervisor verified and sealed this helper before admission.
+  SIA_RELEASE_AUTHORITY_FD="$SIA_LIFETIME_RELEASE_FD"
+  SIA_RELEASE_AUTHORITY="/proc/self/fd/$SIA_RELEASE_AUTHORITY_FD"
 else
-  hold_release_authority "$SIA_UNINSTALL_SOURCE/siarelease.py" || exit 2
+  hold_release_authority "$SIA_UNINSTALL_SOURCE/bin/siarelease.py" || exit 2
 fi
 
 SHARE_DIR="$HOME/.local/share/sia"
@@ -3192,7 +3194,7 @@ remove_first_light_completion() {
   remove_managed_metadata "$FIRST_LIGHT_COMPLETION" "$expected"
 }
 runtime_tree_digest() {
-  python3 "$SIA_RELEASE_AUTHORITY" runtime-tree-digest "$1"
+  python3 -I "$SIA_RELEASE_AUTHORITY" runtime-tree-digest "$1"
 }
 runtime_receipt_valid() {
   local digest
@@ -3296,7 +3298,7 @@ PY
 }
 
 fenced_runtime_authorized() {
-  python3 "$SIA_RELEASE_AUTHORITY" runtime-authorize-fence \
+  python3 -I "$SIA_RELEASE_AUTHORITY" runtime-authorize-fence \
     "$LAUNCH_FENCE_JOURNAL" "$LIFECYCLE_TOMBSTONE" \
     "$RUNTIME_RECEIPT" "$RUNTIME_BIN_DIR"
 }

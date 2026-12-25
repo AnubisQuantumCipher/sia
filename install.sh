@@ -8846,6 +8846,7 @@ SIA_RELEASE_SOURCE="$SIA_INSTALL_TMP/release-source"
 release_source_frontdoor snapshot "$SIA_BOUND_RELEASE_ROOT" \
   "$SIA_RELEASE_SOURCE" "${SIA_RELEASE_FILES[@]}"
 REPO="$SIA_RELEASE_SOURCE"
+python3 -I "$REPO/bin/sialifetime.py" check-installed-authority "$REPO/bin"
 
 SIA_STABLE_LAUNCHER="$SIA_INSTALL_TMP/sia-launcher"
 write_stable_generation_launcher "$SIA_STABLE_LAUNCHER"
@@ -10051,7 +10052,7 @@ step "3/9 runtime"
 SIA_RUNTIME_STAGE="$(mktemp -d "$SHARE/.bin.stage.XXXXXX")"
 for runtime_module in sialib.py siasenses.py siarestoreadmit.py siamind.py \
     siatakes.py siabench.py siaqueue.py siacapsule.py siabackup.py \
-    sialifetime.py \
+    sialifetime.py siarelease.py \
     siagraph.py siathought.py siaactivation.py siacognitivebaseline.py \
     siacognitivecommand.py siacognitivehistory.py siacognitiveselect.py \
     siacontrollerliveinput.py siacontrollerstatus.py siacoretrieval.py \
@@ -10089,6 +10090,7 @@ install -m 0644 "$REPO/bin/sia-brainstem" \
   "$SIA_RUNTIME_STAGE/sia-brainstem.py"
 install -m 0644 "$REPO/bin/sia" "$SIA_RUNTIME_STAGE/sia-cli"
 install -m 0500 "$REPO/uninstall.sh" "$SIA_RUNTIME_STAGE/uninstall.sh"
+python3 -I "$REPO/bin/sialifetime.py" check-installed-authority "$SIA_RUNTIME_STAGE"
 STAGED_RUNTIME_DIGEST="$(runtime_tree_digest "$SIA_RUNTIME_STAGE")"
 update_install_launch_fence_desired "$STAGED_RUNTIME_DIGEST"
 # The durable mode fence has excluded new opens since before engine/model

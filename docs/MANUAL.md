@@ -2169,7 +2169,20 @@ Runtime modules are assembled as a complete sibling tree and
 published through a durable generation-bound no-clobber journal. Only the
 exact observed prior tree may be archived, and the staged tree may claim only
 an absent canonical name; a concurrent replacement is preserved and refuses
-the install. The current `sia-runtime-v17` member set adds
+the install. The current `sia-runtime-v18` member set adds `siarelease.py`.
+The installed supervisor verifies the helper against a reviewed SHA-256 pin
+and passes a sealed copy to teardown. The installer checks the source snapshot
+and staged helper before publication. After reviewing changes to the helper,
+refresh the pin in `bin/sialifetime.py` with `sha256sum bin/siarelease.py`.
+
+Keep the reviewed checkout for recovery. If an older installed launcher lacks
+the helper, run `bash ./uninstall.sh` from the trusted current checkout.
+For a downgrade, use the v18-aware uninstaller without `--purge` before
+reinstalling the retained release. Verify its receipts and retained data.
+Stop on any receipt mismatch and preserve the tree for inspection. Never
+copy the helper into an older installation by hand.
+
+The v17 member set added
 `sianotes.py` to v16: the multi-writer agent-note lane — note
 materialization, exactly-once redaction accounting and post-commit
 acknowledgement — moved out of `sialib.py` through the same bind/invoke
