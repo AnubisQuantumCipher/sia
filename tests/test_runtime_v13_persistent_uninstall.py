@@ -201,6 +201,8 @@ class RuntimeV13PersistentUninstall(unittest.TestCase):
             entry = os.path.join(runtime, "uninstall.sh")
             shutil.copy2(os.path.join(release.REPO, "bin", "sialifetime.py"),
                          lifetime)
+            shutil.copy2(os.path.join(release.REPO, "bin", "siarelease.py"),
+                         os.path.join(runtime, "siarelease.py"))
             bootstrap = release._read("uninstall.sh").split(
                 "# BEGIN SIA RELEASE LIFETIME\n", 1)[1].split(
                     "# END SIA RELEASE LIFETIME\n", 1)[0]

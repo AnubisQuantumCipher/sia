@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Ship the release helper with the installed runtime so `sia uninstall`
+  works after the plugin checkout is gone. Verify and seal the helper
+  before running it. Earlier runtime receipts retain their original format.
+
 ## 1.8.4 — 2026-10-19 · grading evidence and local maintenance
 
 Thanks to [@Jasonmst](https://github.com/Jasonmst) for the reproductions and

@@ -86,11 +86,15 @@ MODERN_V16_RUNTIME_NAMES = MODERN_V15_RUNTIME_NAMES + MODERN_V16_RUNTIME_ADDITIO
 MODERN_V17_RUNTIME_ADDITIONS = ("sianotes.py",)
 MODERN_V17_RUNTIME_NAMES = MODERN_V16_RUNTIME_NAMES + MODERN_V17_RUNTIME_ADDITIONS
 
+MODERN_V18_RUNTIME_ADDITIONS = ("siarelease.py",)
+MODERN_V18_RUNTIME_NAMES = MODERN_V17_RUNTIME_NAMES + MODERN_V18_RUNTIME_ADDITIONS
+
 # Ordered newest first.  Marker presence selects a rung even when the tree is
 # incomplete; hashing then refuses on the missing member instead of silently
 # falling back to an older, weaker receipt contract.  The empty marker tuple
 # is the legacy fallback and therefore must remain last.
 RUNTIME_LADDER = (
+    (b"sia-runtime-v18\0", MODERN_V18_RUNTIME_NAMES, MODERN_V18_RUNTIME_ADDITIONS),
     (b"sia-runtime-v17\0", MODERN_V17_RUNTIME_NAMES, MODERN_V17_RUNTIME_ADDITIONS),
     (b"sia-runtime-v16\0", MODERN_V16_RUNTIME_NAMES, MODERN_V16_RUNTIME_ADDITIONS),
     (b"sia-runtime-v15\0", MODERN_V15_RUNTIME_NAMES, MODERN_V15_RUNTIME_ADDITIONS),

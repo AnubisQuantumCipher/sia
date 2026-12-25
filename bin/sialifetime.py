@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Owned process lifetimes for release scripts, not a SIA runtime member.
+"""Owned process lifetimes for release scripts and installed teardown.
 
 This module is self-contained deliberately: uninstall can retire its source
 tree while a pinned, sealed copy still owns the release transaction.  It does
@@ -16,6 +16,7 @@ import contextlib
 import ctypes
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -30,6 +31,10 @@ import sys
 import time
 
 
+# Refresh with sha256sum bin/siarelease.py after reviewing authority changes.
+# Installed code must not establish its own trust by checking its own receipt.
+RELEASE_AUTHORITY_SHA256 = (
+    "ae0182d66029de57d42a74b8835747469d60375a6b655bd012ddfa8e60cec1ea")
 MAX_SOURCE_BYTES = 16_777_216
 MAX_CAPTURE_BYTES = 1_048_576
 MAX_CONTROL_BYTES = 4_096
@@ -361,6 +366,31 @@ def _source_snapshot(path, label, *, dir_fd=None):
         _close(descriptor)
 
 
+def _installed_authority(bin_fd):
+    """Pin the exact helper before a flat runtime may start teardown."""
+    descriptor = _source_snapshot(
+        "siarelease.py", "sia-release-authority", dir_fd=bin_fd)
+    try:
+        _sealed(descriptor)
+        data = os.pread(descriptor, MAX_SOURCE_BYTES + 1, 0)
+        if len(data) != os.fstat(descriptor).st_size \
+                or hashlib.sha256(data).hexdigest() != RELEASE_AUTHORITY_SHA256:
+            raise LifetimeRefusal("installed release authority digest mismatch")
+        return descriptor
+    except BaseException:
+        _close(descriptor)
+        raise
+
+
+def _check_authority(directory):
+    root = _open_absolute_directory(directory)
+    try:
+        _admit_source_directory(root, "release authority directory")
+        _close(_installed_authority(root))
+    finally:
+        _close(root)
+
+
 def _setup_handoff(entry):
     """Decode the first-light descriptor handoff, if this is that entry."""
     abi = os.environ.get("SIA_SETUP_HANDOFF_ABI")
@@ -490,13 +520,20 @@ def admit(control_fd, source_fd, script_fd, root_fd, worker_pid):
         channel.sendall(
             f"ADMIT {worker_pid} {source_fd} {script_fd} {root_fd}\n".encode())
         response = json.loads(_read_line(channel))
-    if set(response) != {"root_fd", "source_root", "worker"} \
+    if set(response) != {"root_fd", "source_root", "worker", "authority_fd"} \
             or type(response["root_fd"]) is not int \
             or type(response["worker"]) is not int \
             or response["root_fd"] != root_fd \
             or response["worker"] != worker_pid \
             or not isinstance(response["source_root"], str):
         raise LifetimeRefusal("lifetime admission response is not bound to its worker")
+    authority_fd = response["authority_fd"]
+    if authority_fd is not None:
+        if type(authority_fd) is not int or authority_fd < 3:
+            raise LifetimeRefusal("invalid release authority descriptor")
+        _sealed(authority_fd)
+    release_fd = "" if authority_fd is None else str(authority_fd)
+    print("SIA_LIFETIME_RELEASE_FD=" + release_fd)
     print("SIA_LIFETIME_SOURCE_ROOT_PATH="
           + shlex.quote(response["source_root"]))
     print("SIA_LIFETIME_SOURCE_ROOT_FD=" + shlex.quote(str(root_fd)))
@@ -562,7 +599,7 @@ def supervise(entry, arguments, *, setup_lease=None, caller=None,
     else:
         source_root = setup_handoff["source_root"]
     root_fd = bin_fd = script_fd = source_fd = parent_fd = worker_fd = None
-    helper_snapshot_fd = None
+    helper_snapshot_fd = authority_fd = None
     parent_channel = child_channel = signals = process = None
     leases = {}
     cleanup_started = False
@@ -603,6 +640,8 @@ def supervise(entry, arguments, *, setup_lease=None, caller=None,
             script_fd = _snapshot_source_descriptor(
                 setup_handoff["installer_fd"], "install.sh",
                 "sia-release-script", dir_fd=root_fd)
+        if flat_source:
+            authority_fd = _installed_authority(bin_fd)
         hierarchy_changed = (
             root_generation != _generation(os.fstat(root_fd))
             or bin_generation != _generation(os.fstat(bin_fd)))
@@ -629,13 +668,16 @@ def supervise(entry, arguments, *, setup_lease=None, caller=None,
         environment.pop("BASH_ENV", None)
         environment.pop("ENV", None)
         control_fd = child_channel.fileno()
+        inherited = (control_fd, source_fd, script_fd, root_fd)
+        if authority_fd is not None:
+            inherited += (authority_fd,)
         _require_caller(parent_fd)
         process = subprocess.Popen(
             ["/bin/bash", f"/proc/self/fd/{script_fd}", "--sia-release-worker",
              str(control_fd), str(source_fd), str(script_fd), str(root_fd),
              *arguments],
             env=environment, start_new_session=True,
-            pass_fds=(control_fd, source_fd, script_fd, root_fd),
+            pass_fds=inherited,
             close_fds=True)
         worker_fd = os.pidfd_open(process.pid, 0)
         child_channel.close()
@@ -684,6 +726,7 @@ def supervise(entry, arguments, *, setup_lease=None, caller=None,
                                 _require_caller(parent_fd)
                                 admitted = True
                                 parent_channel.sendall((json.dumps({
+                                    "authority_fd": authority_fd,
                                     "root_fd": root_fd,
                                     "source_root": source_root,
                                     "worker": process.pid}) + "\n").encode())
@@ -750,7 +793,7 @@ def supervise(entry, arguments, *, setup_lease=None, caller=None,
         if parent_channel is not None:
             parent_channel.close()
         for descriptor in (worker_fd, parent_fd, script_fd, source_fd,
-                           helper_snapshot_fd, bin_fd, root_fd):
+                           authority_fd, helper_snapshot_fd, bin_fd, root_fd):
             _close(descriptor)
     return result
 
@@ -877,6 +920,9 @@ def main(arguments=None):
                 raise LifetimeRefusal("incomplete caller admission")
             caller = int(values[2], 10)
             values[1:3] = []
+        if values[:1] == ["check-installed-authority"] and len(values) == 2:
+            _check_authority(values[1])
+            return 0
         if values[:1] == ["supervise"] and len(values) >= 2:
             return supervise(values[1], values[2:], caller=caller)
         if values[:1] == ["supervise-installed"] and len(values) >= 2:
