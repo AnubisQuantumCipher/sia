@@ -2,6 +2,7 @@
 
 import contextlib
 import datetime
+import fcntl
 import importlib.machinery
 import importlib.util
 import io
@@ -210,30 +211,75 @@ class JudgeAuditCLI(unittest.TestCase):
                 self.assertNotIn("saved →", output)
                 obstacle.rmdir()
 
-    def test_late_staging_contention_refuses_without_overwriting(self):
-        import fcntl
+    def open_report_lock(self, report):
         import siaqueue
+
+        stage = Path(siaqueue.staging_dir_for(
+            str(report), authority_roots=(str(self.share),)))
+        return self.enterContext((stage / siaqueue.STAGING_LOCK_NAME).open("r+b"))
+
+    def test_busy_preflight_refuses_before_judge(self):
+        import siaqueue
+
         status, output = self.audit()
         self.assertEqual(status, 0, output)
         report, = self.research.iterdir()
         original = report.read_bytes()
-        stage = Path(siaqueue.staging_dir_for(str(report), authority_roots=(str(self.share),)))
-        lock = self.enterContext((stage / siaqueue.STAGING_LOCK_NAME).open("r+b"))
+        lock = self.open_report_lock(report)
         real_lock = siaqueue._staging_lock
-
-        def contend(prompt):
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return "VERDICT: UNRESOLVABLE\nJUSTIFICATION: changed", None
-
-        def checked_lock(descriptor, *, nonblocking=False):
-            self.assertTrue(nonblocking, "audit must not block on a contended lock")
-            return real_lock(descriptor, nonblocking=True)
-
         self.judge.reset_mock()
-        self.judge.side_effect = contend
-        with mock.patch.object(siaqueue, "_staging_lock", side_effect=checked_lock):
+
+        def require_nonblocking(descriptor, *, nonblocking=False):
+            self.assertTrue(nonblocking, "preflight must refuse a busy lock")
+            return real_lock(descriptor, nonblocking=nonblocking)
+
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with mock.patch.object(siaqueue, "_staging_lock", side_effect=require_nonblocking):
             status, output = self.audit()
         self.assertEqual(status, 1, output)
-        self.assertEqual(self.judge.call_count, 6)
+        self.judge.assert_not_called()
+        self.assertNotIn("resolution correctness:", output)
         self.assertNotIn("saved →", output)
         self.assertEqual(report.read_bytes(), original)
+
+    def test_late_staging_contention_publishes_after_writer_releases(self):
+        import siaqueue
+
+        status, output = self.audit()
+        self.assertEqual(status, 0, output)
+        report, = self.research.iterdir()
+        original = report.read_bytes()
+        lock = self.open_report_lock(report)
+        real_lock = siaqueue._staging_lock
+        acquisitions = []
+        self.judge.reset_mock()
+
+        def contend(_prompt):
+            if self.judge.call_count == 1:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return "VERDICT: UNRESOLVABLE\nJUSTIFICATION: changed", None
+
+        @contextlib.contextmanager
+        def observe_acquisition(descriptor, *, nonblocking=False):
+            acquisitions.append(nonblocking)
+            if self.judge.call_count:
+                self.assertEqual(self.judge.call_count, 6)
+                self.assertEqual(report.read_bytes(), original)
+                # Confirm actual contention before releasing the writer.
+                with self.assertRaises(BlockingIOError):
+                    with real_lock(descriptor, nonblocking=True):
+                        pass
+                self.assertFalse(nonblocking, "final publication must wait")
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            with real_lock(descriptor, nonblocking=nonblocking):
+                yield
+
+        self.judge.side_effect = contend
+        with mock.patch.object(siaqueue, "_staging_lock", side_effect=observe_acquisition):
+            status, output = self.audit()
+        self.assertEqual(status, 0, output)
+        self.assertEqual(acquisitions, [True, False])
+        self.assertIn("resolution correctness:", output)
+        self.assertIn("saved →", output)
+        rows = self.read_report()["rows"]
+        self.assertEqual([row["justification"] for row in rows], ["changed"] * 6)

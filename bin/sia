@@ -2644,9 +2644,10 @@ def _run_judge_audit(research, descriptor, name, stage):
     _check_audit_directory(research, descriptor)
     out = os.path.join(research, name)
     data = json.dumps({"rows": rows, "summary": summary}, indent=1).encode("utf-8")
+    # Preflight refuses a busy slot before inference. Wait for a writer
+    # that arrived later so completed scores can still be published.
     siaqueue.fixed_atomic_publish(
-        out, data, mode=0o600, destination_dir_fd=descriptor,
-        staging_dir=stage, nonblocking=True)
+        out, data, mode=0o600, destination_dir_fd=descriptor, staging_dir=stage)
     _check_audit_directory(research, descriptor)
     print(f"saved → {out}")
     return 0
