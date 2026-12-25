@@ -72,7 +72,14 @@ def unique(seen, key):
     seen.add(key)
 
 
-def load(path):
+def read_bytes(path, maximum=MAX_JSON):
+    with path.open("rb") as stream:
+        data = stream.read(maximum + 1)
+    require(len(data) <= maximum, "input byte limit exceeded")
+    return data
+
+
+def decode(data):
     def object_pairs(pairs):
         result = {}
         for key, value in pairs:
@@ -83,11 +90,12 @@ def load(path):
     def reject_constant(_):
         raise ValueError("nonstandard JSON number")
 
-    with path.open("rb") as stream:
-        data = stream.read(MAX_JSON + 1)
-    require(len(data) <= MAX_JSON, "JSON byte limit exceeded")
     return json.loads(data.decode("utf-8"), object_pairs_hook=object_pairs,
                       parse_constant=reject_constant)
+
+
+def load(path):
+    return decode(read_bytes(path))
 
 
 def page_bytes(page):

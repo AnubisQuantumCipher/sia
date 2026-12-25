@@ -14,14 +14,36 @@ From this directory, with Python 3.10 or newer:
 
 ```sh
 (ulimit -v 250000; nice -n 15 timeout 20s python -B -m unittest -v test_scaffold)
-(ulimit -v 250000; nice -n 15 timeout 20s python -B score.py fixture/input.json fixture/gold.json)
+(ulimit -v 250000; nice -n 15 timeout 20s python -B score.py validate fixture/input.json fixture/gold.json)
 ```
 
 The second command validates the demo and reports its population. For a
-scorer exercise, add `--staged-rows DEVELOPMENT.json HELDOUT.json`. Those files
-remain surrogates even when the input profile is `protocol`. Use separate
-primary or comparator exports if extending this scorer. An arm comparison
-and live transport capture are outside this scaffold.
+scorer exercise with your own staged rows, run the two phases separately:
+
+```sh
+python -B score.py calibrate fixture/input.json fixture/gold.json DEVELOPMENT.json \
+  --manifest threshold.json
+python -B score.py heldout fixture/input.json fixture/gold.json DEVELOPMENT.json HELDOUT.json \
+  --manifest threshold.json --expected-manifest-sha256 REVIEWER_PINNED_DIGEST
+```
+
+Calibration does not take held-out rows and creates a new manifest path
+exclusively. Its report gives the manifest SHA-256 to pin and record before
+the held-out phase. The manifest is bounded to 2,048 bytes and binds the
+threshold to the exact bytes of `score.py`, `protocol.py`, the fixture, gold,
+and development rows. Held-out scoring requires the expected digest supplied
+separately, verifies all bindings before reading held-out rows, and uses
+the frozen threshold without refitting. It hashes development rows without
+parsing or rescoring them. Use a stable, reviewed copy of the scorer files
+through both phases.
+
+A local hash manifest by itself cannot prove when it was frozen or prevent a
+later calibration or held-out rerun. Independent custody of the expected
+digest and a record of first held-out execution are required to support
+chronology. Computing a new expected digest from the manifest at held-out
+time defeats that check. The digest is not runtime attestation. All staged
+rows remain surrogates even when the input profile is `protocol`. An arm
+comparison and live transport capture are outside this scaffold.
 
 ## Three inputs
 
@@ -50,8 +72,11 @@ and live transport capture are outside this scaffold.
   `page_sha256` over the complete canonical Markdown, finite `score`, and
   `excerpts` with `field`, `start`, `end`, and `text`. Use admitted
   page-level order, at most eight distinct slugs, and at most two excerpts
-  per row. Repeated query receipts fail that query. An unknown query ID or
-  an unidentifiable receipt refuses the stage.
+  per row. Repeated receipts and malformed receipts with a known query ID
+  fail that query and stay in the denominator. A globally malformed
+  document, unknown query ID, or unidentifiable receipt refuses the entire
+  phase with exit status 2 and no partial report. If this occurs during
+  calibration, it creates no threshold manifest.
 
 ## Split and scoring
 
@@ -81,14 +106,16 @@ threshold. Choose a threshold from development top scores and the option to
 always abstain. Maximize balanced accuracy over grounded returns for
 answerable cases and abstentions for negative cases, preferring the higher
 threshold on a tie. `null` means always abstain. Freeze this threshold
-before loading held-out staged rows. Explicit no-match abstains.
+in the development manifest. Explicit no-match abstains.
 Infrastructure failures count as failures and cannot become correct
 abstentions. Report all statuses, coverage, grounded precision among
 returns, grounded-return rate, false abstention rate and separate false
 return rates for conflict and absent cases. Denominators include all
 eligible queries. A ratio with no eligible cases is JSON `null`.
 
-This scaffold does not separately annotate stale spans, evaluate hybrid
+Conflict cases contribute to abstention and false-return metrics.
+Retrieval of the competing evidence in a conflict case is not separately
+scored. This scaffold does not separately annotate stale spans, evaluate hybrid
 chunk rosters beyond the excerpt and page limits, or implement a normalizer
 for shipped clipping. An exact substring can be staged for a self-test.
 Future trace adapters must establish the mapping between actual native and

@@ -1,7 +1,14 @@
 """Standard-library self-tests with invented rows, never a retrieval run."""
 import copy
+import io
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
+
+import score
 
 from protocol import ROWS, digest, load, page_bytes, validate
 from score import calibrate, decision, score_split, summarize
@@ -9,7 +16,7 @@ from score import calibrate, decision, score_split, summarize
 FIXTURE = Path(__file__).resolve().parent / "fixture"
 
 
-class Scaffold(unittest.TestCase):
+class FixtureCase(unittest.TestCase):
     def setUp(self):
         self.fixture = load(FIXTURE / "input.json")
         self.gold = load(FIXTURE / "gold.json")
@@ -26,6 +33,8 @@ class Scaffold(unittest.TestCase):
                 "excerpts": [{"field": "body", "start": 0,
                               "end": len(page["body"].encode()), "text": page["body"]}]}
 
+
+class Scaffold(FixtureCase):
     def test_independent_halves_do_not_combine_alternative_sets(self):
         staged = {"id": "d1", "status": "ok",
                   "rows": [self.row("reef-1", 0.8), self.row("reef-3", 0.7)]}
@@ -131,6 +140,121 @@ class Scaffold(unittest.TestCase):
         self.fixture["splits"]["development"]["pages"][0]["support_sets"] = []
         with self.assertRaisesRegex(ValueError, "invalid fields"):
             validate(self.fixture, self.gold)
+
+
+class ThresholdPhaseTests(FixtureCase):
+    def setUp(self):
+        super().setUp()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        self.input_path = directory / "input.json"
+        self.gold_path = directory / "gold.json"
+        self.dev_path = directory / "development.json"
+        self.held_path = directory / "heldout.json"
+        self.manifest = directory / "threshold.json"
+        self.write_json(self.input_path, self.fixture)
+        self.write_json(self.gold_path, self.gold)
+        dev = [{"id": "d1", "status": "ok",
+                "rows": [self.row("reef-3", 0.7), self.row("reef-2", 0.6)]},
+               {"id": "d2", "status": "no-match", "rows": []}]
+        held = [{"id": "h1", "status": "ok", "rows": [self.row("orchard-1", 0.6)]},
+                {"id": "h2", "status": "timeout", "rows": []}]
+        self.write_json(self.dev_path, {"schema": ROWS, "split": "development", "results": dev})
+        self.write_json(self.held_path, {"schema": ROWS, "split": "heldout", "results": held})
+
+    @staticmethod
+    def write_json(path, document):
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+    def invoke(self, phase, receipt=None, expected_error=None):
+        argv = [phase, str(self.input_path), str(self.gold_path), str(self.dev_path),
+                "--manifest", str(self.manifest)]
+        if phase == "heldout":
+            argv += ["--expected-manifest-sha256", receipt, str(self.held_path)]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            if expected_error:
+                with self.assertRaises(SystemExit) as exit_status:
+                    score.main(argv)
+                self.assertEqual(exit_status.exception.code, 2)
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertIn(expected_error, stderr.getvalue())
+                return None
+            score.main(argv)
+        self.assertEqual(stderr.getvalue(), "")
+        return json.loads(stdout.getvalue())
+
+    def test_separate_phases_use_frozen_threshold_without_refitting(self):
+        original = self.held_path.read_bytes()
+        self.held_path.unlink()
+        frozen = self.invoke("calibrate")
+        self.assertEqual(frozen["threshold"], 0.7)
+        self.assertNotIn("heldout", frozen)
+        self.held_path.write_bytes(original)
+        with mock.patch.object(score, "calibrate", side_effect=AssertionError("refit called")):
+            held = self.invoke("heldout", frozen["manifest_sha256"])
+        self.assertEqual(held["threshold"], 0.7)
+        self.assertEqual(held["cases"]["h1"]["decision"], "abstain")
+        self.assertEqual(held["cases"]["h2"]["decision"], "failure")
+        self.assertEqual(held["heldout"]["case_count"], 2)
+        self.assertNotIn("development", held)
+
+    def test_manifest_digest_detects_threshold_tampering(self):
+        frozen = self.invoke("calibrate")
+        manifest = load(self.manifest)
+        manifest["threshold"] = 0.1
+        self.write_json(self.manifest, manifest)
+        self.invoke("heldout", frozen["manifest_sha256"], "manifest digest mismatch")
+
+    def test_invalid_and_oversized_manifest_are_refused_even_with_matching_digest(self):
+        self.invoke("calibrate")
+        manifest = load(self.manifest)
+        manifest["threshold"] = True
+        self.write_json(self.manifest, manifest)
+        self.invoke("heldout", digest(self.manifest.read_bytes()), "invalid frozen threshold")
+        oversized = b" " * (score.MAX_MANIFEST_BYTES + 1)
+        self.manifest.write_bytes(oversized)
+        self.invoke("heldout", digest(oversized), "input byte limit exceeded")
+
+    def test_changed_input_bytes_and_scorer_are_refused(self):
+        frozen = self.invoke("calibrate")
+        receipt = frozen["manifest_sha256"]
+        for path, field in ((self.input_path, "fixture_sha256"), (self.gold_path, "gold_sha256"),
+                            (self.dev_path, "development_rows_sha256")):
+            with self.subTest(field=field):
+                old = path.read_bytes()
+                path.write_bytes(old + b" ")
+                self.invoke("heldout", receipt, "binding mismatch: " + field)
+                path.write_bytes(old)
+        read_bytes = score.read_bytes
+
+        def changed_scorer(path, *args):
+            data = read_bytes(path, *args)
+            return data + b"# changed scorer\n" if path.name == "protocol.py" else data
+
+        with mock.patch.object(score, "read_bytes", side_effect=changed_scorer):
+            self.invoke("heldout", receipt, "binding mismatch: scorer_sha256")
+
+    def test_globally_malformed_development_receipt_writes_no_report_or_manifest(self):
+        staged = load(self.dev_path)
+        staged["results"].append({"status": "timeout", "rows": []})
+        self.write_json(self.dev_path, staged)
+        self.invoke("calibrate", expected_error="invalid identifier")
+        self.assertFalse(self.manifest.exists())
+
+    def test_globally_malformed_heldout_receipt_writes_no_partial_report(self):
+        frozen = self.invoke("calibrate")
+        original = load(self.held_path)
+        for invalid, message in (
+            (dict(original, results=original["results"] + [None]), "unidentifiable staged result"),
+            (dict(original, results=original["results"] + [{"id": "unknown"}]), "outside split"),
+            (dict(original, results={"h1": original["results"][0]}), "invalid roster size"),
+        ):
+            with self.subTest(message=message):
+                self.write_json(self.held_path, invalid)
+                self.invoke("heldout", frozen["manifest_sha256"], message)
+        self.assertEqual(digest(self.manifest.read_bytes()), frozen["manifest_sha256"])
 
 
 if __name__ == "__main__":

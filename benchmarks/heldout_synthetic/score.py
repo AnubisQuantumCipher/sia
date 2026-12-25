@@ -2,14 +2,19 @@
 import argparse
 import json
 import math
+import re
 from collections import Counter
 from pathlib import Path
 
-from protocol import (CUTOFFS, ROWS, SPLITS, digest, exact_span, fields, load,
-                      page_bytes, require, roster, token, utf8, validate)
+from protocol import (CUTOFFS, ROWS, decode, digest, exact_span, fields, load,
+                      page_bytes, read_bytes, require, roster, token, utf8, validate)
 
 FAILURES = ("error", "refused", "timeout", "degraded")
 SURROGATE = "STAGED SURROGATE. NO RETRIEVAL EVIDENCE."
+MANIFEST_SCHEMA = "sia-synthetic-threshold-manifest-v1"
+MAX_MANIFEST_BYTES = 2048
+SCORER_FILES = ("protocol.py", "score.py")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def stage(document, split, queries):
@@ -194,25 +199,89 @@ def summarize(scored, threshold):
     }
 
 
-def main():
+def manifest_bindings(input_bytes, gold_bytes, development_bytes):
+    directory = Path(__file__).resolve().parent
+    return {
+        "scorer_sha256": {name: digest(read_bytes(directory / name))
+                          for name in SCORER_FILES},
+        "fixture_sha256": digest(input_bytes),
+        "gold_sha256": digest(gold_bytes),
+        "development_rows_sha256": digest(development_bytes),
+    }
+
+
+def freeze_threshold(bindings, threshold):
+    manifest = dict(bindings, schema=MANIFEST_SCHEMA, threshold=threshold)
+    data = (json.dumps(manifest, sort_keys=True, separators=(",", ":"),
+                       allow_nan=False) + "\n").encode("utf-8")
+    require(len(data) <= MAX_MANIFEST_BYTES, "threshold manifest exceeds byte limit")
+    return data
+
+
+def verify_threshold(data, expected_sha256, bindings):
+    require(SHA256.fullmatch(expected_sha256) is not None
+            and digest(data) == expected_sha256, "threshold manifest digest mismatch")
+    manifest = fields(decode(data), "schema", "threshold", *bindings)
+    require(manifest["schema"] == MANIFEST_SCHEMA, "unknown threshold manifest schema")
+    for field, expected in bindings.items():
+        require(manifest[field] == expected, f"threshold manifest binding mismatch: {field}")
+    threshold = manifest["threshold"]
+    require(threshold is None or (type(threshold) in (int, float)
+                                  and -1e12 <= threshold <= 1e12
+                                  and math.isfinite(threshold)), "invalid frozen threshold")
+    return threshold
+
+
+def validation_report(fixture, queries):
+    return {"boundary": SURROGATE, "profile": fixture["profile"],
+            "population": dict(Counter(queries.values()))}
+
+
+def run(args):
+    input_bytes = read_bytes(args.input)
+    gold_bytes = read_bytes(args.gold)
+    fixture = decode(input_bytes)
+    pages, queries, cases = validate(fixture, decode(gold_bytes))
+    report = validation_report(fixture, queries)
+    if args.phase == "validate":
+        return report
+
+    development_bytes = read_bytes(args.development_rows)
+    bindings = manifest_bindings(input_bytes, gold_bytes, development_bytes)
+    if args.phase == "calibrate":
+        scored = score_split(decode(development_bytes), "development", pages, queries, cases)
+        threshold = calibrate(scored)
+        manifest = freeze_threshold(bindings, threshold)
+        report.update(phase=args.phase, threshold=threshold, development=summarize(scored, threshold),
+                      cases=scored, manifest_sha256=digest(manifest))
+        with args.manifest.open("xb") as stream:
+            stream.write(manifest)
+        return report
+
+    manifest = read_bytes(args.manifest, MAX_MANIFEST_BYTES)
+    threshold = verify_threshold(manifest, args.expected_manifest_sha256, bindings)
+    scored = score_split(load(args.heldout_rows), "heldout", pages, queries, cases)
+    report.update(phase=args.phase, threshold=threshold, heldout=summarize(scored, threshold),
+                  cases=scored, manifest_sha256=args.expected_manifest_sha256)
+    return report
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=SURROGATE)
-    parser.add_argument("input", type=Path)
-    parser.add_argument("gold", type=Path)
-    parser.add_argument("--staged-rows", nargs=2, type=Path, metavar=("DEV", "HELDOUT"))
-    args = parser.parse_args()
+    phases = parser.add_subparsers(dest="phase", required=True)
+    for name in ("validate", "calibrate", "heldout"):
+        command = phases.add_parser(name)
+        command.add_argument("input", type=Path)
+        command.add_argument("gold", type=Path)
+        if name != "validate":
+            command.add_argument("development_rows", type=Path)
+            command.add_argument("--manifest", required=True, type=Path)
+        if name == "heldout":
+            command.add_argument("heldout_rows", type=Path)
+            command.add_argument("--expected-manifest-sha256", required=True)
+    args = parser.parse_args(argv)
     try:
-        fixture = load(args.input)
-        pages, queries, cases = validate(fixture, load(args.gold))
-        report = {"boundary": SURROGATE, "profile": fixture["profile"],
-                  "population": dict(Counter(queries.values()))}
-        if args.staged_rows:
-            dev = score_split(load(args.staged_rows[0]), SPLITS[0], pages, queries, cases)
-            threshold = calibrate(dev)
-            held = score_split(load(args.staged_rows[1]), SPLITS[1], pages, queries, cases)
-            report.update(development_threshold=threshold,
-                          development=summarize(dev, threshold),
-                          heldout=summarize(held, threshold), cases={"development": dev,
-                                                                    "heldout": held})
+        report = run(args)
         print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     except (OSError, ValueError, RecursionError) as exc:
         parser.exit(2, f"{SURROGATE} Refused: {exc}\n")
