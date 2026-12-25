@@ -1,0 +1,106 @@
+{
+  "schema": "sia-synthetic-input-v1",
+  "profile": "demo",
+  "splits": {
+    "development": {
+      "pages": [
+        {
+          "slug": "notes/synthetic/reef-1",
+          "title": "Reef entry 1",
+          "origin": "evidence",
+          "body": "After the café reopened, the reef crate moved to gate Amber.\n"
+        },
+        {
+          "slug": "notes/synthetic/reef-2",
+          "title": "Reef entry 2",
+          "origin": "derived",
+          "body": "The access phrase on the separate handling ticket is Copper Finch.\n"
+        },
+        {
+          "slug": "notes/synthetic/reef-3",
+          "title": "Reef entry 3",
+          "origin": "model",
+          "body": "At dawn, the crate departed through gate Amber with no additional load.\n"
+        },
+        {
+          "slug": "notes/synthetic/plaza-1",
+          "title": "Plaza entry 1",
+          "origin": "evidence",
+          "body": "The plaza display was three meters wide.\n"
+        },
+        {
+          "slug": "notes/synthetic/plaza-2",
+          "title": "Plaza entry 2",
+          "origin": "derived",
+          "body": "The display windows were cleaned on Tuesday.\n"
+        },
+        {
+          "slug": "notes/synthetic/plaza-3",
+          "title": "Plaza entry 3",
+          "origin": "model",
+          "body": "The plaza sign shows the location of the pressure gauge beside the pump.\n"
+        }
+      ],
+      "queries": [
+        {
+          "id": "d1",
+          "text": "Which gate and access phrase apply to the reef crate?"
+        },
+        {
+          "id": "d2",
+          "text": "What was the pressure inside the plaza display?"
+        }
+      ]
+    },
+    "heldout": {
+      "pages": [
+        {
+          "slug": "notes/synthetic/orchard-1",
+          "title": "Orchard entry 1",
+          "origin": "evidence",
+          "body": "The seed trays are to be left at Birch Shelter.\n"
+        },
+        {
+          "slug": "notes/synthetic/orchard-2",
+          "title": "Orchard entry 2",
+          "origin": "derived",
+          "body": "The orchard group meets on Saturday.\n"
+        },
+        {
+          "slug": "notes/synthetic/orchard-3",
+          "title": "Orchard entry 3",
+          "origin": "model",
+          "body": "The nursery issued two empty trays the week before.\n"
+        },
+        {
+          "slug": "notes/synthetic/dune-1",
+          "title": "Dune entry 1",
+          "origin": "evidence",
+          "body": "The first steward reports a closing hour of 17:00.\n"
+        },
+        {
+          "slug": "notes/synthetic/dune-2",
+          "title": "Dune entry 2",
+          "origin": "derived",
+          "body": "The second steward reports 19:00.\n"
+        },
+        {
+          "slug": "notes/synthetic/dune-3",
+          "title": "Dune entry 3",
+          "origin": "model",
+          "body": "The kiosk committee has yet to reconcile the steward reports.\n"
+        }
+      ],
+      "queries": [
+        {
+          "id": "h1",
+          "text": "Where should the orchard volunteers leave the seed trays?"
+        },
+        {
+          "id": "h2",
+          "text": "Which single closing hour applies to the dune kiosk?"
+        }
+      ]
+    }
+  }
+}
