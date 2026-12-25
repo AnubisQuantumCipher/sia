@@ -1,0 +1,129 @@
+{
+  "schema": "sia-synthetic-gold-v1",
+  "cases": [
+    {
+      "id": "d1",
+      "class": "two-source",
+      "family": "reef",
+      "entities": [
+        "reef"
+      ],
+      "event": "reef-event",
+      "template": "reef-template",
+      "pages": [
+        "notes/synthetic/reef-1",
+        "notes/synthetic/reef-2",
+        "notes/synthetic/reef-3"
+      ],
+      "spans": [
+        {
+          "id": "a",
+          "slug": "notes/synthetic/reef-1",
+          "field": "body",
+          "start": 50,
+          "end": 60,
+          "text": "gate Amber"
+        },
+        {
+          "id": "b",
+          "slug": "notes/synthetic/reef-2",
+          "field": "body",
+          "start": 53,
+          "end": 65,
+          "text": "Copper Finch"
+        },
+        {
+          "id": "c",
+          "slug": "notes/synthetic/reef-3",
+          "field": "body",
+          "start": 36,
+          "end": 46,
+          "text": "gate Amber"
+        }
+      ],
+      "support_sets": [
+        [
+          "a",
+          "b"
+        ],
+        [
+          "c",
+          "b"
+        ]
+      ],
+      "answer_values": [
+        "gate Amber",
+        "Copper Finch"
+      ]
+    },
+    {
+      "id": "d2",
+      "class": "absent",
+      "family": "plaza",
+      "entities": [
+        "plaza"
+      ],
+      "event": "plaza-event",
+      "template": "plaza-template",
+      "pages": [
+        "notes/synthetic/plaza-1",
+        "notes/synthetic/plaza-2",
+        "notes/synthetic/plaza-3"
+      ],
+      "spans": [],
+      "support_sets": [],
+      "answer_values": []
+    },
+    {
+      "id": "h1",
+      "class": "paraphrase",
+      "family": "orchard",
+      "entities": [
+        "orchard"
+      ],
+      "event": "orchard-event",
+      "template": "orchard-template",
+      "pages": [
+        "notes/synthetic/orchard-1",
+        "notes/synthetic/orchard-2",
+        "notes/synthetic/orchard-3"
+      ],
+      "spans": [
+        {
+          "id": "a",
+          "slug": "notes/synthetic/orchard-1",
+          "field": "body",
+          "start": 33,
+          "end": 46,
+          "text": "Birch Shelter"
+        }
+      ],
+      "support_sets": [
+        [
+          "a"
+        ]
+      ],
+      "answer_values": [
+        "Birch Shelter"
+      ]
+    },
+    {
+      "id": "h2",
+      "class": "conflict",
+      "family": "dune",
+      "entities": [
+        "dune"
+      ],
+      "event": "dune-event",
+      "template": "dune-template",
+      "pages": [
+        "notes/synthetic/dune-1",
+        "notes/synthetic/dune-2",
+        "notes/synthetic/dune-3"
+      ],
+      "spans": [],
+      "support_sets": [],
+      "answer_values": []
+    }
+  ]
+}
